@@ -66,16 +66,25 @@ RUN groupadd -r pyjamacafe && \
 RUN echo "pyjamacafe:pj" | chpasswd && \
     echo "root:pj" | chpasswd
 
-# ---- 4. Allow 'pyjamacafe' NOPASSWD sudo (optional but handy for CI) ----
-RUN echo "pyjamacafe ALL=(ALL) ALL" > /etc/sudoers.d/pyjamacafe && \
-    chmod 0440 /etc/sudoers.d/pyjamacafe
+# ---- 4. Allow 'pyjamacafe' sudo (passwordless for starting sshd) ----
+RUN printf '%s\n' \
+      'pyjamacafe ALL=(ALL) ALL' \
+      'pyjamacafe ALL=(root) NOPASSWD: /usr/sbin/sshd' \
+      > /etc/sudoers.d/pyjamacafe && \
+    chmod 0440 /etc/sudoers.d/pyjamacafe && \
+    visudo -cf /etc/sudoers.d/pyjamacafe
 
-RUN mkdir /var/run/sshd && \
-    echo "PermitRootLogin yes" >> /etc/ssh/sshd_config && \
-    echo "PasswordAuthentication yes" >> /etc/ssh/sshd_config && \
-    echo "ChallengeResponseAuthentication no" >> /etc/ssh/sshd_config && \
-    echo "UsePAM yes" >> /etc/ssh/sshd_config && \
-    ssh-keygen -A
+RUN mkdir -p /run/sshd /etc/ssh/sshd_config.d && \
+    chmod 0755 /run/sshd && \
+    printf '%s\n' \
+      'PermitRootLogin yes' \
+      'PasswordAuthentication yes' \
+      'KbdInteractiveAuthentication yes' \
+      'UsePAM yes' \
+      > /etc/ssh/sshd_config.d/00-sandbox.conf && \
+    sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/sshd && \
+    ssh-keygen -A && \
+    sshd -t
 
 RUN echo 'echo -e "\\e[1;33m===== Welcome to Pyjamacafe Sandbox =====\\e[0m"' >> /home/pyjamacafe/.bashrc && \
     echo 'echo -e "\\e[1;32mUser:\\e[0m pyjamacafe"' >> /home/pyjamacafe/.bashrc && \
@@ -104,5 +113,7 @@ RUN wget -P ~ https://git.io/.gdbinit
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 ENV PATH="~/.cargo/bin:${PATH}"
 
-# ---- 9. Default command (replace if you need something else) ----
-CMD ["bash"]
+EXPOSE 22
+
+# ---- 9. Default command (start sshd in background, then launch bash) ----
+CMD ["bash", "-c", "sudo /usr/sbin/sshd && exec bash"]
